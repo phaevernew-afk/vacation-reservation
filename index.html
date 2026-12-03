@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>藥師長假預約平台</title>
+<style>
+:root{--admin:#6b46c1;--sec:#2b6cb0;--bg:#f7fafc;--bd:#e2e8f0;--tx:#2d3748;--mut:#718096;--red:#e53e3e}
+*{box-sizing:border-box;margin:0;padding:0;font-family:"Helvetica Neue",Arial,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+body{background:var(--bg);color:var(--tx);line-height:1.6;padding:20px}
+.container{max-width:1100px;margin:0 auto}
+header{text-align:center;padding:26px 10px;background:linear-gradient(135deg,#1a365d,#2b6cb0);color:#fff;border-radius:12px;margin-bottom:12px;box-shadow:0 4px 6px rgba(0,0,0,.1)}
+header h1{font-size:1.8rem;margin-bottom:6px}header p{opacity:.9}
+.back{display:inline-block;margin-bottom:12px;color:var(--sec);text-decoration:none;font-size:.95rem}
+.notice{background:#fffaf0;border-left:4px solid #dd6b20;padding:10px 14px;border-radius:0 8px 8px 0;font-size:.9rem;margin-bottom:16px;display:none}
+.grid{display:grid;grid-template-columns:320px 1fr;gap:20px}
+@media(max-width:800px){.grid{grid-template-columns:1fr}body{padding:10px}}
+.card{background:#fff;border:1px solid var(--bd);border-radius:12px;padding:22px;box-shadow:0 4px 6px rgba(0,0,0,.05);margin-bottom:20px}
+h2{font-size:1.15rem;color:var(--admin);margin-bottom:12px}
+label{display:block;font-size:.85rem;color:var(--mut);margin:10px 0 4px}
+input,select{width:100%;padding:9px 10px;border:1px solid var(--bd);border-radius:6px;font-size:1rem}
+button{font-size:1rem;cursor:pointer;border:0;border-radius:6px;padding:9px 14px}
+.btn{width:100%;margin-top:14px;background:var(--admin);color:#fff;font-weight:600}
+.btn:disabled{opacity:.5}
+.ghost{background:#edf2f7;color:var(--tx)}
+#msg{font-size:.9rem;margin-top:8px;min-height:20px}.err{color:var(--red)}.ok{color:#2f855a}
+.hint{font-size:.85rem;color:var(--mut);margin-top:8px}
+.nav{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.dow{text-align:center;font-size:.8rem;color:var(--mut)}
+.day{min-height:72px;border:1px solid var(--bd);border-radius:6px;padding:3px 4px;font-size:.72rem;overflow:hidden}
+.day.we{background:#edf2f7}.day.out{opacity:.35}.day.today{outline:2px solid var(--sec)}.day.busy{border:2px solid var(--red)}
+.day .n{font-size:.8rem;font-weight:600}
+.chip{display:block;background:#f3effb;color:var(--admin);border-radius:3px;padding:0 3px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--bd)}
+.row small{display:block;color:var(--mut)}
+.tag{font-size:.75rem;background:#f3effb;color:var(--admin);border-radius:10px;padding:1px 8px;margin-left:6px}
+.del{background:none;color:var(--red);font-size:.9rem}
+.empty{color:var(--mut)}
+</style>
+</head>
+<body>
+<div class="container">
+<header><h1>🏖️ 藥師長假預約平台</h1><p>平常日連續請假 2 天（含）以上，請先在此登記，避免人力重疊</p></header>
+<a class="back" href="../">← 回藥劑科工作台</a>
+<div class="notice" id="notice">⚠ 目前為「單機測試模式」，資料只存在這台電腦的瀏覽器，同事看不到。請依說明設定 API_URL 後才會共用。</div>
+<div class="grid">
+ <div class="card">
+  <h2>登記休假</h2>
+  <label for="name">藥師姓名</label><input id="name" maxlength="20" placeholder="例如：王小明">
+  <label for="type">假別</label>
+  <select id="type"><option>特休</option><option>事假</option><option>病假</option><option>公假／進修</option><option>其他</option></select>
+  <label for="s">開始日期</label><input type="date" id="s">
+  <label for="e">結束日期</label><input type="date" id="e">
+  <label for="note">備註（選填）</label><input id="note" maxlength="40" placeholder="例如：出國、已找代班">
+  <div class="hint" id="calc"></div>
+  <button class="btn" id="go">送出預約</button>
+  <div id="msg"></div>
+ </div>
+ <div>
+  <div class="card">
+   <div class="nav"><button class="ghost" id="prev">‹ 上月</button><b id="ttl"></b><button class="ghost" id="next">下月 ›</button></div>
+   <div class="cal" id="cal"></div>
+   <div class="hint">紅框＝同日 3 人（含）以上休假。週末不計入天數。</div>
+  </div>
+  <div class="card"><h2>即將到來的休假</h2><div id="list"><div class="empty">載入中…</div></div></div>
+ </div>
+</div>
+</div>
+<script>
+// ===== 設定區 =====
+// 貼上 Google Apps Script 部署後的網頁應用程式網址（見說明）。留空＝單機測試模式
+const API_URL = "";
+const LIMIT = 3; // 同日幾人休假就標紅
+// ==================
+const $=id=>document.getElementById(id);
+const pad=n=>String(n).padStart(2,'0');
+const ds=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const parse=s=>{const a=s.split('-').map(Number);return new Date(a[0],a[1]-1,a[2])};
+function weekdays(s,e){let n=0;for(let d=parse(s);ds(d)<=e;d.setDate(d.getDate()+1)){const w=d.getDay();if(w>0&&w<6)n++}return n}
+const onDay=(l,k)=>l.start<=k&&l.end>=k;
+let leaves=[],cur=new Date();cur.setDate(1);
+const store={
+ async load(){if(API_URL){const r=await fetch(API_URL);return await r.json()}
+  try{return JSON.parse(localStorage.getItem('rx-leaves')||'[]')}catch(e){return[]}},
+ async add(o){if(API_URL){await fetch(API_URL,{method:'POST',body:JSON.stringify({action:'add',item:o})});return}
+  const a=await this.load();a.push(o);localStorage.setItem('rx-leaves',JSON.stringify(a))},
+ async del(id){if(API_URL){await fetch(API_URL,{method:'POST',body:JSON.stringify({action:'delete',id:id})});return}
+  const a=(await this.load()).filter(x=>x.id!==id);localStorage.setItem('rx-leaves',JSON.stringify(a))}
+};
+function say(t,bad){const m=$('msg');m.textContent=t;m.className=bad?'err':'ok'}
+function render(){
+ const y=cur.getFullYear(),m=cur.getMonth();$('ttl').textContent=y+' 年 '+(m+1)+' 月';
+ const cal=$('cal');cal.textContent='';
+ '日一二三四五六'.split('').forEach(t=>{const d=document.createElement('div');d.className='dow';d.textContent=t;cal.appendChild(d)});
+ const start=new Date(y,m,1-new Date(y,m,1).getDay()),today=ds(new Date());
+ for(let i=0;i<42;i++){
+  const d=new Date(start);d.setDate(start.getDate()+i);const k=ds(d),w=d.getDay();
+  const c=document.createElement('div');c.className='day'+(w==0||w==6?' we':'')+(d.getMonth()!==m?' out':'')+(k===today?' today':'');
+  const n=document.createElement('div');n.className='n';n.textContent=d.getDate();c.appendChild(n);
+  if(w>0&&w<6){const who=leaves.filter(l=>onDay(l,k));if(who.length>=LIMIT)c.classList.add('busy');
+   who.slice(0,2).forEach(l=>{const s=document.createElement('span');s.className='chip';s.textContent=l.name;c.appendChild(s)});
+   if(who.length>2){const s=document.createElement('span');s.className='chip';s.textContent='+'+(who.length-2)+' 人';c.appendChild(s)}}
+  cal.appendChild(c);
+ }
+ const L=$('list');L.textContent='';const t=ds(new Date());
+ const up=leaves.filter(l=>l.end>=t).sort((a,b)=>a.start.localeCompare(b.start));
+ if(!up.length){const d=document.createElement('div');d.className='empty';d.textContent='目前沒有預約紀錄';L.appendChild(d)}
+ up.forEach(l=>{
+  const r=document.createElement('div');r.className='row';const a=document.createElement('div');
+  const b=document.createElement('b');b.textContent=l.name;a.appendChild(b);
+  const tg=document.createElement('span');tg.className='tag';tg.textContent=l.type;a.appendChild(tg);
+  const sm=document.createElement('small');sm.textContent=l.start+' ～ '+l.end+'（平日 '+weekdays(l.start,l.end)+' 天）'+(l.note?'・'+l.note:'');a.appendChild(sm);
+  r.appendChild(a);
+  const x=document.createElement('button');x.className='del';x.textContent='取消';
+  x.onclick=async()=>{if(!confirm('確定取消「'+l.name+'」的這筆預約？'))return;
+   try{await store.del(l.id);await refresh()}catch(e){say('取消失敗',1)}};
+  r.appendChild(x);L.appendChild(r);
+ });
+}
+function calc(){const s=$('s').value,e=$('e').value,c=$('calc');
+ if(!s||!e){c.textContent='';return}
+ if(e<s){c.textContent='結束日期不可早於開始日期';return}
+ const n=weekdays(s,e);let clash=0;
+ for(let d=parse(s);ds(d)<=e;d.setDate(d.getDate()+1)){const w=d.getDay();if(w>0&&w<6&&leaves.filter(l=>onDay(l,ds(d))).length>=LIMIT-1)clash++}
+ c.textContent='平日共 '+n+' 天'+(n<2?'（需 2 天以上）':'')+(clash?'；⚠ 有 '+clash+' 天將達 '+LIMIT+' 人以上休假':'')}
+async function refresh(){try{leaves=await store.load();if(!Array.isArray(leaves))leaves=[]}catch(e){say('讀取失敗，請確認網路或 API_URL',1)}render();calc()}
+['s','e'].forEach(i=>$(i).addEventListener('change',()=>{if(i==='s'&&!$('e').value)$('e').value=$('s').value;calc()}));
+$('prev').onclick=()=>{cur.setMonth(cur.getMonth()-1);render()};
+$('next').onclick=()=>{cur.setMonth(cur.getMonth()+1);render()};
+try{$('name').value=localStorage.getItem('rx-leave-name')||''}catch(e){}
+$('go').onclick=async()=>{
+ const name=$('name').value.trim(),s=$('s').value,e=$('e').value;
+ if(!name||!s||!e)return say('請填寫姓名與起訖日期',1);
+ if(e<s)return say('結束日期不可早於開始日期',1);
+ if(weekdays(s,e)<2)return say('平日需連續 2 天（含）以上才需登記',1);
+ $('go').disabled=true;
+ try{localStorage.setItem('rx-leave-name',name)}catch(_){}
+ try{
+  await store.add({id:'l'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),name:name,type:$('type').value,start:s,end:e,note:$('note').value.trim(),createdAt:Date.now()});
+  say('已送出預約 ✓');$('s').value=$('e').value=$('note').value='';
+  await refresh();
+ }catch(err){say('送出失敗，請稍後再試',1)}
+ $('go').disabled=false;
+};
+if(!API_URL)$('notice').style.display='block';
+refresh();setInterval(refresh,60000);
+</script>
+</body>
+</html>
