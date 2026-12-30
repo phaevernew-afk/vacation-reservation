@@ -24,6 +24,12 @@ li small{color:#718096}
 .warn{color:#e53e3e;font-size:.85rem}
 button.del{border:0;background:none;color:#e53e3e;cursor:pointer;font-size:.85rem}
 .empty{color:#718096}
+#bal{margin-top:24px;border-top:2px solid #e2e8f0;padding-top:12px}
+#bal summary{cursor:pointer;font-weight:600;color:#6b46c1}
+#bal table{width:100%;border-collapse:collapse;text-align:center;margin:8px 0}
+#bal td,#bal th{border-bottom:1px solid #e2e8f0;padding:4px}
+#bal label{display:block;font-size:.9rem;margin-top:10px}
+#bal .row{display:flex;flex-wrap:wrap;gap:6px}
 </style>
 </head>
 <body>
@@ -40,6 +46,14 @@ button.del{border:0;background:none;color:#e53e3e;cursor:pointer;font-size:.85re
 </div>
 <div id="msg"></div>
 <div id="list"><div class="empty">載入中…</div></div>
+<details id="bal"><summary>特休／積休計算（資料只存在這台電腦的瀏覽器）</summary>
+<div id="btbl"></div>
+<label>匯入事後排班表（.xlsx）<input type="file" id="file" accept=".xlsx"></label><div id="prevw"></div>
+<label>手動調整（扣除請填負數）</label>
+<div class="row"><select id="an"></select><select id="ak"><option value="leave">特休</option><option value="comp">積休</option></select><input id="ah" type="number" step="0.5" placeholder="時數"><input id="ar" placeholder="原因"><button id="ago">加入</button></div>
+<div id="alog"></div>
+<label>載入起始值／備份檔<input type="file" id="rest" accept=".json"></label>
+<button id="bak">下載備份</button><div id="bmsg"></div></details>
 </div>
 <script>
 const API_URL="https://script.google.com/macros/s/AKfycbyKQUHrwgduHYaHK8GmCMvZ124qx9cZVJq_3uucZBcOu0RDH33gtgPlIPRpuE2vE2VB/exec";
@@ -92,6 +106,69 @@ $('go').onclick=async()=>{
  $('go').disabled=false;
 };
 refresh();setInterval(refresh,60000);
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+function parseRoster(X,wb,NAMES){
+  const ws=wb.Sheets[wb.SheetNames[0]],rg=X.utils.decode_range(ws['!ref']);
+  const cell=(r,c)=>ws[X.utils.encode_cell({r,c})]||{};
+  const txt=(r,c)=>String(cell(r,c).v??'').replace(/\s/g,'');
+  let y,m,head=-1;
+  for(let c=1;c<=rg.e.c;c++){if(txt(0,c)==='年')y=+txt(0,c-1);if(txt(0,c)==='月')m=+txt(0,c-1)}
+  for(let r=0;r<10;r++)if(txt(r,0)==='員編')head=r;
+  if(!y||!(m>=1&&m<=12)||head<0)throw new Error('讀不到年月或「員編」列，請確認是事後排班表');
+  if(y<1911)y+=1911;
+  const days=[];for(let c=2;c<=rg.e.c;c++){const d=cell(head,c).v;if(Number.isInteger(d)&&d>=1&&d<=31)days.push([c,d])}
+  const people={},warn=[];let p=null;
+  for(let r=head+2;r<=rg.e.r;r++){
+    if(typeof cell(r,0).v==='number'){const n=txt(r,1);p=NAMES.includes(n)?(people[n]={add:0,use:0,leave:0}):null;continue}
+    if(!p)continue;
+    const label=txt(r,1),n=Object.keys(people).pop();
+    for(const[c,d]of days){
+      const x=cell(r,c),note=(x.c||[]).map(k=>k.t).join(' ').replace(/\s/g,''),h=Number(x.v)||0;
+      if(!h&&!note)continue;
+      if(label.includes('特休')){if(note.includes('特別休假'))p.leave+=h;else if(!note)warn.push(n+' '+m+'/'+d+'：特休列有時數但沒有註記')}
+      else if(label.includes('挪移')){
+        const u=note.match(/積休([\d.]+)/),a=note.match(/補休時數([\d.]+)/);
+        if(u)p.use+=+u[1];if(a)p.add+=+a[1];
+        if(!u&&!a&&!note.includes('加班'))warn.push(n+' '+m+'/'+d+'：挪移 '+h+' 小時，看不出類型')
+      }
+    }
+  }
+  NAMES.forEach(n=>{if(!people[n])warn.push('找不到 '+n)});
+  return{ym:y*100+m,people,warn};
+}
+
+const KEY='rx-balance';let S=null;
+try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+const el=(t,x)=>{const e=document.createElement(t);if(x!==undefined)e.textContent=x;return e};
+const tbl=rows=>{const t=el('table');rows.forEach((r,i)=>{const tr=el('tr');r.forEach(v=>tr.appendChild(el(i?'td':'th',v)));t.appendChild(tr)});return t};
+const tell=t=>$('bmsg').textContent=t;
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){tell('無法儲存，請下載備份')}draw()}
+function draw(){
+ const B=$('btbl'),L=$('alog'),A=$('an');B.textContent=L.textContent=A.textContent='';
+ if(!S){B.textContent='第一次使用：請在下方載入「起始值」檔案。';return}
+ const names=Object.keys(S.base.people),ms=Object.keys(S.months).filter(m=>+m>S.base.ym).sort();
+ names.forEach(n=>A.appendChild(el('option',n)));
+ B.appendChild(tbl([['姓名','特休剩餘','積休累計'],...names.map(n=>{let l=S.base.people[n].leave,c=S.base.people[n].comp;
+  ms.forEach(m=>{const p=S.months[m][n];if(p){l-=p.leave;c+=p.add-p.use}});
+  S.adj.forEach(a=>{if(a.name===n){if(a.kind==='leave')l+=a.hours;else c+=a.hours}});return[n,l,c]})]));
+ B.appendChild(el('small','起始值算到 '+S.base.ym+'；已匯入：'+(ms.join('、')||'尚無')));
+ S.adj.forEach((a,i)=>{const d=el('div',a.name+' '+(a.kind==='leave'?'特休 ':'積休 ')+a.hours+(a.reason?'・'+a.reason:''));const x=el('button','刪除');x.className='del';x.onclick=()=>{S.adj.splice(i,1);save()};d.appendChild(x);L.appendChild(d)});
+}
+$('file').onchange=async()=>{const P=$('prevw');P.textContent='';tell('');const f=$('file').files[0];if(!f)return;
+ try{if(!S)throw new Error('請先載入起始值檔案');
+  const r=parseRoster(XLSX,XLSX.read(await f.arrayBuffer()),Object.keys(S.base.people));
+  if(r.ym<=S.base.ym)throw new Error(r.ym+' 已包含在起始值內');
+  P.appendChild(el('b',r.ym+' 預覽'+(S.months[r.ym]?'（將覆蓋上次匯入）':'')));
+  P.appendChild(tbl([['姓名','使用特休','新增補休','使用積休'],...Object.entries(r.people).map(([n,p])=>[n,p.leave,p.add,p.use])]));
+  r.warn.forEach(w=>P.appendChild(el('div','⚠ '+w)).className='warn');
+  const ok=el('button','確認更新');ok.onclick=()=>{S.months[r.ym]=r.people;P.textContent='';$('file').value='';tell('已更新');save()};P.appendChild(ok);
+ }catch(e){tell(e.message)}};
+$('ago').onclick=()=>{const h=Number($('ah').value);if(!S||!h)return tell('請先載入起始值並填時數');S.adj.push({name:$('an').value,kind:$('ak').value,hours:h,reason:$('ar').value.trim()});$('ah').value=$('ar').value='';save()};
+$('rest').onchange=async()=>{try{const d=JSON.parse(await $('rest').files[0].text());if(!d.base||!d.months||!d.adj)throw 0;if(S&&!confirm('要用這個檔案覆蓋目前資料嗎？'))return;S=d;tell('已載入');save()}catch(e){tell('檔案格式不對')}$('rest').value=''};
+$('bak').onclick=()=>{if(!S)return;const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));a.download='特休積休備份.json';a.click()};
+draw();
 </script>
 </body>
 </html>
